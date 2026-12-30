@@ -42,7 +42,7 @@ const ITEM_KIND = {
   rename: 'שם', shape: 'מסלול', frequency: 'תדירות', route_added: 'כיוון חדש', route_removed: 'כיוון בוטל'
 };
 const PLACEHOLDERS = [
-  ['{lines}', 'קווים'], ['{city}', 'עיר'], ['{added}', 'נוספו'],
+  ['{headline}', 'כותרת'], ['{intro}', 'פתיחה'], ['{lines}', 'קווים'], ['{city}', 'עיר'], ['{added}', 'נוספו'],
   ['{removed}', 'בוטלו'], ['{date}', 'תאריך'], ['{directions}', 'הוראות נסיעה'], ['{other}', 'שינויים אחרים']
 ];
 
