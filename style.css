@@ -279,3 +279,10 @@ details.admin > summary::-webkit-details-marker { display: none; }
 details.admin[open] > summary .chev { transform: rotate(180deg); }
 .admin-body { padding: 0 12px 12px; }
 .ph-chip:disabled { opacity: .5; cursor: default; }
+/* בחירת קו */
+button.line-num { border: 0; cursor: pointer; font-family: inherit; }
+.line-num.tap { min-block-size: 40px; min-inline-size: 52px; }
+.line-num.outline { background: var(--card); color: var(--brand); border: 2px solid var(--brand); }
+.line-num.sel { box-shadow: 0 0 0 3px var(--brand-soft); }
+.line-slot .gcard { margin-block-start: 8px; }
+.line-pick { scroll-margin-block-start: 90px; }

@@ -14,7 +14,8 @@ const LS = {
   mockTemplates: 'kavim.mockTemplates',
   mockVideo: 'kavim.mockVideo',     // מצב סרטונים מדומה אחרי "צור מחדש"
   mockPush: 'kavim.mockPush',
-  watch: 'kavim.videoWatch'         // קבוצות שממתינות לסרטון
+  watch: 'kavim.videoWatch',        // קבוצות שממתינות לסרטון
+  mockLineVideos: 'kavim.mockLineVideos'
 };
 const OLD_KEYS = ['kavim.runs', 'kavim.mockTriggers'];
 const DAY = 86400000;
@@ -42,7 +43,7 @@ const ITEM_KIND = {
 };
 const PLACEHOLDERS = [
   ['{lines}', 'קווים'], ['{city}', 'עיר'], ['{added}', 'נוספו'],
-  ['{removed}', 'בוטלו'], ['{date}', 'תאריך'], ['{other}', 'שינויים אחרים']
+  ['{removed}', 'בוטלו'], ['{date}', 'תאריך'], ['{directions}', 'הוראות נסיעה'], ['{other}', 'שינויים אחרים']
 ];
 
 /* ---------- אייקונים ---------- */
@@ -166,7 +167,18 @@ async function mockAllRuns() {
       extra.push({ id, created_at: created, status, trigger: 'manual', summary: STATUS[status].long, gtfs_modified: base[0].gtfs_modified, lines_changed: [], groups: [] });
     }
   });
-  return [...extra.reverse(), ...base].map((r) => ({ ...r, groups: (r.groups || []).map(applyMockVideo) }));
+  const made = readJSON(LS.mockLineVideos, {});
+  return [...extra.reverse(), ...base].map((r) => {
+    const lv = [...(r.line_videos || [])];
+    for (const [k, v] of Object.entries(made)) {
+      const [run, line] = k.split('|');
+      if (String(run) !== String(r.id) || lv.some((x) => String(x.line) === line)) continue;
+      const msgs = (r.groups || []).filter((g) => (g.lines || []).includes(line)).map((g) => g.message).filter(Boolean);
+      lv.push({ id: v.id, line, video_status: Date.now() - v.at < 6000 ? 'pending' : 'ready', video_bytes: 17717, video_seconds: 4,
+        message: `🚌 *כל השינויים בקו ${line}*\n\n${msgs.join('\n\n➖➖➖\n\n')}` });
+    }
+    return { ...r, groups: (r.groups || []).map(applyMockVideo), line_videos: lv.map(applyMockVideo) };
+  });
 }
 async function mockApi(action, { method = 'GET', params = {}, body } = {}) {
   await sleep(250);
@@ -184,6 +196,13 @@ async function mockApi(action, { method = 'GET', params = {}, body } = {}) {
     }
     case 'rerender': {
       const mv = readJSON(LS.mockVideo, {}); mv[params.group] = { at: Date.now() }; writeJSON(LS.mockVideo, mv); return { ok: true };
+    }
+    case 'line_video': {
+      const made = readJSON(LS.mockLineVideos, {});
+      const k = `${params.run}|${params.line}`;
+      if (!made[k]) made[k] = { id: 9000 + Object.keys(made).length + 1, at: Date.now() };
+      writeJSON(LS.mockLineVideos, made);
+      return { id: made[k].id, line: String(params.line), run_id: Number(params.run), video_status: 'pending' };
     }
     case 'templates':
       if (method === 'POST') { writeJSON(LS.mockTemplates, body); return { ok: true, templates: body, defaults: MOCK_DEFAULTS }; }
@@ -223,7 +242,7 @@ const allRuns = () => state.runs || cachedRuns();
 const doneRuns = () => allRuns().filter((r) => r.status !== 'running');
 function findGroup(gid) {
   for (const r of [...allRuns(), ...state.runDetails.values()]) {
-    const g = (r.groups || []).find((x) => String(x.id) === String(gid));
+    const g = [...(r.groups || []), ...(r.line_videos || [])].find((x) => String(x.id) === String(gid));
     if (g) return { g, run: r };
   }
   return null;
@@ -269,7 +288,7 @@ function videoWatch() {
   // קבוצות חדשות שעוד בהכנה (ריצה מהשעה האחרונה)
   for (const r of allRuns()) {
     if (now - Date.parse(r.created_at) > 60 * 60 * 1000) continue;
-    for (const g of r.groups || []) if (g.video_status === 'pending' && !(g.id in w) && !seenWatch.has(String(g.id))) { w[g.id] = now; seenWatch.add(String(g.id)); }
+    for (const g of [...(r.groups || []), ...(r.line_videos || [])]) if (g.video_status === 'pending' && !(g.id in w) && !seenWatch.has(String(g.id))) { w[g.id] = now; seenWatch.add(String(g.id)); }
   }
   writeJSON(LS.watch, w);
   return w;
@@ -305,12 +324,14 @@ async function pollOnce() {
       const f = findGroup(gid);
       if (f && f.g.video_status !== 'pending' && Date.now() - w[gid] > 4000) {
         delete w[gid];
-        if (f.g.video_status === 'ready') toast(`הסרטון "${f.g.title}" מוכן`, 'ok');
-        if (f.g.video_status === 'failed') toast(`יצירת הסרטון "${f.g.title}" נכשלה`, 'err');
+        const name = f.g.title || (f.g.line != null ? `קו ${f.g.line}` : 'השינוי');
+        if (f.g.video_status === 'ready') toast(`הסרטון "${name}" מוכן`, 'ok');
+        if (f.g.video_status === 'failed') toast(`יצירת הסרטון "${name}" נכשלה`, 'err');
       }
     }
     writeJSON(LS.watch, w);
     updateGroupSlots();
+    refreshLineSections();
     if (route().name === 'home') updateHomeTop();
   } catch (e) {
     if (e.code === 'auth') { localStorage.removeItem(LS.pending); toast(e.message, 'err', 5000); updateHomeTop(); return; }
@@ -372,7 +393,9 @@ function videoSlotInner(g) {
   return `<div class="v-msg"><span class="v-ico">🎬</span><b>אין סרטון לשינוי הזה</b><button class="btn sm" data-act="rerender" data-gid="${esc(g.id)}">${ICON.redo} צור סרטון</button></div>`;
 }
 
-function groupCard(g) {
+function groupCard(g0) {
+  const isLine = !g0.lines && g0.line != null;
+  const g = isLine ? { ...g0, title: g0.title || `כל השינויים בקו ${g0.line}`, lines: [String(g0.line)] } : g0;
   const st = g.video_status || 'none';
   const ready = st === 'ready';
   const meta = [
@@ -386,8 +409,8 @@ function groupCard(g) {
   <article class="card gcard" data-gid="${esc(g.id)}">
     <div class="g-head">
       <h3>${esc(g.title || 'שינוי בקווים')}</h3>
-      <div class="lines">${lineChips(g.lines)}</div>
-      <div class="g-meta">${meta}</div>
+      <div class="lines">${isLine ? lineChips(g.lines) : sortLines(g.lines).map((l) => `<button type="button" class="line-num tap" data-act="pick-line" data-line="${esc(l)}" aria-label="סרטון לקו ${esc(l)}">${esc(l)}</button>`).join('')}</div>
+      ${isLine ? '<div class="g-meta"><span class="chip">🎬 סרטון לקו אחד עם כל השינויים שלו</span></div>' : `<div class="g-meta">${meta}</div>`}
     </div>
     <div class="g-body">
       <div class="vslot ${ready ? '' : 'compact'}" data-gid="${esc(g.id)}" data-status="${esc(st)}">${videoSlotInner(g)}</div>
@@ -404,6 +427,90 @@ function groupCard(g) {
       ${ready ? `<button class="linkbtn small" data-act="rerender" data-gid="${esc(g.id)}">${ICON.redo} צור מחדש סרטון וטקסט (אחרי שינוי תבנית)</button>` : ''}
     </div>
   </article>`;
+}
+
+/* ---------- סרטון לקו מסוים ---------- */
+state.linePick = {}; // runId -> קו שנבחר
+const runLines = (r) => sortLines((r.groups || []).flatMap((g) => g.lines || []));
+function lineSlotHTML(r, line) {
+  if (!line) return `<div class="muted small">בחר קו כדי לראות או ליצור סרטון אחד עם כל השינויים שלו.</div>`;
+  const lv = (r.line_videos || []).find((x) => String(x.line) === String(line));
+  if (lv) return groupCard(lv);
+  const n = (r.groups || []).filter((g) => (g.lines || []).includes(String(line))).length;
+  return `<div class="card stack" style="margin:0">
+      <div>לקו <b>${esc(line)}</b> יש ${n === 1 ? 'שינוי אחד' : `${n} שינויים`} בבדיקה הזו.</div>
+      <button class="btn" data-act="make-line" data-run="${esc(r.id)}" data-line="${esc(line)}">🎬 צור סרטון לקו ${esc(line)} עם כל השינויים שלו</button>
+    </div>`;
+}
+function lineSectionHTML(r) {
+  const lines = runLines(r);
+  if (!lines.length) return '';
+  const sel = state.linePick[r.id];
+  return `<section class="line-pick" data-run="${esc(r.id)}">
+      <div class="section-title"><h2>סרטון לקו מסוים</h2></div>
+      <div class="lines" style="margin-block:8px">${lines.map((l) => `<button type="button" class="line-num tap ${String(sel) === l ? 'sel' : 'outline'}" data-act="pick-line" data-line="${esc(l)}" aria-pressed="${String(sel) === l}">${esc(l)}</button>`).join('')}</div>
+      <div class="line-slot">${lineSlotHTML(r, sel)}</div>
+    </section>`;
+}
+const runById = (id) => allRuns().find((x) => String(x.id) === String(id)) || state.runDetails.get(String(id));
+function redrawLineSection(sec) {
+  const r = runById(sec.dataset.run);
+  if (!r) return;
+  const tmp = document.createElement('div');
+  tmp.innerHTML = lineSectionHTML(r);
+  const n = tmp.firstElementChild;
+  sec.replaceWith(n);
+  observeVideos(n);
+  return n;
+}
+function pickLine(el) {
+  const line = el.dataset.line;
+  let sec = el.closest('.line-pick');
+  if (!sec) {
+    const card = el.closest('.gcard');
+    const f = card && findGroup(card.dataset.gid);
+    if (!f) return;
+    const scope = el.closest('details.run-item') || document;
+    sec = $(`.line-pick[data-run="${CSS.escape(String(f.run.id))}"]`, scope);
+    if (!sec) return;
+  }
+  const runId = sec.dataset.run;
+  state.linePick[runId] = String(state.linePick[runId]) === line && el.closest('.line-pick') ? null : line;
+  const n = redrawLineSection(sec);
+  if (n && !el.closest('.line-pick')) n.scrollIntoView({ behavior: 'smooth', block: 'start' });
+}
+async function makeLineVideo(el) {
+  const { run, line } = el.dataset;
+  el.disabled = true;
+  el.innerHTML = `<span class="spinner"></span> שולח…`;
+  try {
+    const res = await api('line_video', { method: 'POST', params: { run, line } });
+    const row = res.line_video || res.row || res;
+    const r = runById(run);
+    if (r && row && row.id != null) {
+      r.line_videos = (r.line_videos || []).filter((x) => String(x.line) !== String(line));
+      r.line_videos.push({ line, video_status: 'pending', ...row });
+      const w = readJSON(LS.watch, {}); w[row.id] = Date.now(); writeJSON(LS.watch, w);
+    }
+    toast(`יצירת סרטון לקו ${line} התחילה. זה לוקח כמה דקות.`);
+    const sec = el.closest('.line-pick'); if (sec) redrawLineSection(sec);
+    schedulePoll(pollEvery());
+  } catch (e) {
+    el.disabled = false;
+    el.textContent = `🎬 צור סרטון לקו ${line} עם כל השינויים שלו`;
+    toast(e.message, 'err', 5000);
+  }
+}
+function refreshLineSections() {
+  $$('.line-pick').forEach((sec) => {
+    const r = runById(sec.dataset.run);
+    const line = r && state.linePick[r.id];
+    if (!line) return;
+    // אם נוצרה שורה חדשה בשרת (או השתנה מצב), מציירים מחדש רק כשאין כרטיס פתוח עם אותו מצב
+    const lv = (r.line_videos || []).find((x) => String(x.line) === String(line));
+    const card = $('.line-slot .gcard', sec);
+    if (lv && !card) redrawLineSection(sec);
+  });
 }
 
 /* ---------- טעינת סרטון כשהכרטיס נראה ---------- */
@@ -559,6 +666,8 @@ document.addEventListener('click', async (e) => {
     el.textContent = c ? 'הצג הכל' : 'הצג פחות';
     return;
   }
+  if (act === 'pick-line') { pickLine(el); return; }
+  if (act === 'make-line') { makeLineVideo(el); return; }
   const f = el.dataset.gid ? findGroup(el.dataset.gid) : null;
   if (!f) return;
   const g = f.g;
@@ -642,7 +751,8 @@ function homeChangesHTML() {
     <div class="section-title"><h2>${ch.groups.length === 1 ? 'השינוי' : 'השינויים'} ${isLatest ? 'מהבדיקה האחרונה' : 'האחרונים'}</h2>
       <a class="linkbtn small" href="#run/${esc(ch.id)}">פרטים</a></div>
     ${isLatest ? '' : `<div class="muted small" style="margin-inline:4px">מהבדיקה של ${esc(whenShort(ch.created_at))}</div>`}
-    ${ch.groups.map(groupCard).join('')}`;
+    ${ch.groups.map(groupCard).join('')}
+    ${lineSectionHTML(ch)}`;
 }
 async function renderHome({ refresh = false } = {}) {
   setChrome('קווי טבריה', 'שינויים בקווים לפי משרד התחבורה');
@@ -690,7 +800,7 @@ function runHeaderHTML(r) {
 const techDetailsHTML = (r) => (r.status === 'changes'
   ? `<details class="tech" data-run="${esc(r.id)}"><summary>פרטים טכניים (השינויים המלאים לפי קו)</summary><div class="tech-body"><div class="skel"></div><div class="skel w40"></div></div></details>`
   : '');
-const runBodyHTML = (r) => `<div style="margin-block-start:12px">${runHeaderHTML(r)}</div>${(r.groups || []).map(groupCard).join('')}${techDetailsHTML(r)}`;
+const runBodyHTML = (r) => `<div style="margin-block-start:12px">${runHeaderHTML(r)}</div>${(r.groups || []).map(groupCard).join('')}${lineSectionHTML(r)}${techDetailsHTML(r)}`;
 function renderHistory() {
   setChrome('היסטוריה', 'בדיקות מ-30 הימים האחרונים');
   const draw = () => {
@@ -780,7 +890,7 @@ async function renderRun(id) {
   setChrome('תוצאות בדיקה', '', true);
   const show = (r) => {
     if (route().name !== 'run') return;
-    $('#view').innerHTML = `<div class="card">${runHeaderHTML(r)}</div>${(r.groups || []).map(groupCard).join('')}${techDetailsHTML(r)}`;
+    $('#view').innerHTML = `<div class="card">${runHeaderHTML(r)}</div>${(r.groups || []).map(groupCard).join('')}${lineSectionHTML(r)}${techDetailsHTML(r)}`;
     setChrome(`בדיקה · ${whenShort(r.created_at)}`, '', true);
     bindTech($('#view'));
     observeVideos();
