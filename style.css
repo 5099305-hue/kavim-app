@@ -367,3 +367,13 @@ body { min-height: 100dvh; }
 .ios-tip { margin: 10px 0 0; display: flex; flex-wrap: wrap; gap: 4px 8px; align-items: center; }
 .ios-tip .linkbtn { margin-inline-start: auto; }
 video { -webkit-user-select: none; background: #000; }
+/* תפריט שיתוף */
+.sheet-wrap { position: fixed; inset: 0; z-index: 60; display: flex; align-items: flex-end; justify-content: center; }
+.sheet-bg { position: absolute; inset: 0; background: rgba(0,0,0,.45); }
+.sheet { position: relative; inline-size: min(560px, 100%); background: var(--card); border-radius: 18px 18px 0 0; padding: 14px 14px calc(14px + env(safe-area-inset-bottom)); display: grid; gap: 8px; box-shadow: 0 -4px 20px rgba(0,0,0,.2); }
+.sheet-h { font-weight: 700; text-align: center; padding-block: 4px 6px; }
+.sheet-opt { display: flex; gap: 12px; align-items: flex-start; text-align: start; border: 1px solid var(--border); background: var(--card-2); border-radius: 14px; padding: 12px; cursor: pointer; font-size: 1.3rem; }
+.sheet-opt svg { inline-size: 26px; block-size: 26px; flex: none; color: #1fa855; }
+.sheet-opt span { display: grid; gap: 2px; font-size: 1rem; }
+.sheet-opt small { color: var(--muted); font-size: .85rem; line-height: 1.4; }
+.sheet-cancel { border: 0; background: none; color: var(--muted); font-weight: 700; min-block-size: 44px; cursor: pointer; }

@@ -361,6 +361,7 @@ if (VIEW_ONLY) document.documentElement.classList.add('view-only');
 function route() {
   const h = decodeURIComponent(location.hash.replace(/^#\/?/, ''));
   const [a, b] = h.split('/');
+  if (a === 'g' && b) return { name: 'g', id: b, tab: 'home' };
   if (VIEW_ONLY) return a === 'times' ? { name: 'times', line: b || '', tab: 'times' } : { name: 'home', tab: 'home' };
   if (a === 'run' && b) return { name: 'run', id: b, tab: 'home' };
   if (a === 'history') return { name: 'history', tab: 'home' };
@@ -390,6 +391,7 @@ function render() {
   if (r.name === 'history') return renderHistory();
   if (r.name === 'times') return renderTimes(r.line);
   if (r.name === 'run') return renderRun(r.id);
+  if (r.name === 'g') return renderGroupPage(r.id);
   return renderHome({ refresh: true });
 }
 
@@ -627,7 +629,40 @@ if (IS_IOS) document.documentElement.classList.add('ios');
 function openWhatsAppText(text) {
   window.open(`https://wa.me/?text=${encodeURIComponent(text)}`, '_blank', 'noopener');
 }
-async function shareGroup(g, btn) {
+// קישור קבוע לסרטון: נפתח בעמוד הצפייה (view/) עם הסרטון והכיתוב
+const VIEW_BASE = new URL(VIEW_ONLY ? './' : 'view/', location.href.split('#')[0]).href;
+const videoLink = (g) => `${VIEW_BASE}#g/${encodeURIComponent(g.id)}`;
+const textWithLink = (g) => `${g.message || g.title || ''}\n\n🎬 לצפייה בסרטון: ${videoLink(g)}`;
+function closeSheet() { const s = $('.sheet-wrap'); if (s) s.remove(); }
+function shareSheet(g, btn) {
+  closeSheet();
+  const w = document.createElement('div');
+  w.className = 'sheet-wrap';
+  w.innerHTML = `<div class="sheet-bg" data-sheet="close"></div>
+    <div class="sheet" role="dialog" aria-modal="true" aria-label="שיתוף בוואטסאפ">
+      <div class="sheet-h">שיתוף בוואטסאפ</div>
+      <button class="sheet-opt" data-sheet="file">${ICON.wa}<span><b>סרטון עם הכיתוב</b><small>הסרטון נשלח כקובץ והטקסט ככיתוב שלו. הטקסט גם מועתק, למקרה שצריך להדביק.</small></span></button>
+      <button class="sheet-opt" data-sheet="link">🔗<span><b>כיתוב עם קישור לסרטון</b><small>הודעה אחת עם כל הטקסט וקישור שפותח את הסרטון. עובד בכל טלפון ומחשב.</small></span></button>
+      <button class="sheet-cancel" data-sheet="close">ביטול</button>
+    </div>`;
+  document.body.appendChild(w);
+  w.addEventListener('click', (e) => {
+    const t = e.target.closest('[data-sheet]');
+    if (!t) return;
+    const k = t.dataset.sheet;
+    closeSheet();
+    if (k === 'file') shareGroup(g, btn, true);
+    else if (k === 'link') { copyText(textWithLink(g)); openWhatsAppText(textWithLink(g)); }
+  });
+  $('.sheet-opt', w).focus();
+}
+async function shareGroup(g, btn, fileChosen = false) {
+  // יש סרטון מוכן ואפשר לשתף קובץ → בוחרים: סרטון+כיתוב או כיתוב+קישור
+  if (!fileChosen && g.video_status === 'ready') {
+    const canFile = !!navigator.canShare && navigator.canShare({ files: [new File([new Blob()], 'x.mp4', { type: 'video/mp4' })] });
+    if (canFile) { shareSheet(g, btn); return; }
+    openWhatsAppText(textWithLink(g)); return;
+  }
   const text = g.message || g.title || '';
   const ready = g.video_status === 'ready';
   if (ready && navigator.canShare) {
@@ -659,8 +694,8 @@ async function shareGroup(g, btn) {
   if (!ready && navigator.share && navigator.canShare && navigator.canShare({ text })) {
     try { await navigator.share({ text }); return; } catch (e) { if (e.name === 'AbortError') return; }
   }
+  if (ready) { openWhatsAppText(textWithLink(g)); toast('נשלח הכיתוב עם קישור לסרטון', '', 4000); return; }
   openWhatsAppText(text);
-  if (ready) toast('הטלפון לא תומך בשיתוף סרטון ישיר. הורד את הסרטון וצרף אותו בוואטסאפ.', '', 6000);
 }
 async function downloadGroup(g, btn) {
   btn.disabled = true;
@@ -917,6 +952,20 @@ state.userScrolled = false;
 ['touchstart', 'wheel', 'keydown'].forEach((ev) => window.addEventListener(ev, () => { state.userScrolled = true; }, { passive: true }));
 if ('scrollRestoration' in history) history.scrollRestoration = 'manual';
 window.addEventListener('load', () => { if (route().name === 'home' && !state.userScrolled) toToday(); });
+// עמוד של שינוי אחד (מהקישור שנשלח בוואטסאפ)
+async function renderGroupPage(id) {
+  setChrome('קווי טבריה', 'שינוי בקווים', true);
+  document.body.dataset.view = 'home';
+  const draw = () => {
+    const f = findGroup(id);
+    if (!f) { $('#view').innerHTML = state.runs === null ? skeletonCard() : `<div class="card empty"><span class="big">🎬</span>השינוי הזה כבר לא זמין (נשמרים 30 יום).<br><a class="linkbtn" href="#home">לכל השינויים</a></div>`; return; }
+    const isLine = f.g.kind === 'line' || (f.g.line != null && !f.g.lines);
+    $('#view').innerHTML = `<div class="chat">${isLine ? groupCard(f.g) : bubble(f.g, f.run)}</div><div class="sys-msg"><a class="linkbtn small" href="#home">לכל השינויים ←</a></div>`;
+    observeVideos($('#view'));
+  };
+  draw();
+  if (state.runs === null) { try { await refreshRuns(); } catch (e) { state.runs = []; } if (route().name === 'g') draw(); }
+}
 async function renderHome({ refresh = false } = {}) {
   setChrome('קווי טבריה', 'שינויים בקווים · מהיום והלאה');
   const iosTip = IS_IOS && !IS_STANDALONE && !VIEW_ONLY && !localStorage.getItem('kavim.iosTip')
@@ -1381,7 +1430,7 @@ async function renderSettings(opts = {}) {
    אתחול
    ========================================================= */
 OLD_KEYS.forEach((k) => localStorage.removeItem(k));
-$('#backBtn').onclick = () => { if (history.length > 1) history.back(); else location.hash = '#history'; };
+$('#backBtn').onclick = () => { if (history.length > 1) history.back(); else location.hash = route().name === 'g' ? '#home' : '#history'; };
 window.addEventListener('hashchange', () => { clearInterval(tickTimer); render(); window.scrollTo(0, 0); });
 document.addEventListener('visibilitychange', () => {
   if (document.hidden) return;
