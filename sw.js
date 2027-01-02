@@ -1,5 +1,5 @@
 // Service worker: caches the app shell only. API calls and videos always go to the network.
-const CACHE = 'kavim-shell-v6';
+const CACHE = 'kavim-shell-v7';
 const SHELL = [
   './', './index.html', './style.css', './app.js', './manifest.webmanifest',
   './icon.svg', './icon-192.png', './icon-512.png', './sample-runs.json', './sample-video.mp4'

@@ -355,9 +355,13 @@ function afterPoll() { if (needsPoll()) schedulePoll(pollEvery()); }
 /* =========================================================
    ניתוב
    ========================================================= */
+// קישור לצפייה בלבד (view/): רק צ'אט השינויים ולוחות הזמנים, בלי הגדרות, בדיקות ויצירת סרטונים
+const VIEW_ONLY = !!window.KAVIM_VIEW;
+if (VIEW_ONLY) document.documentElement.classList.add('view-only');
 function route() {
   const h = decodeURIComponent(location.hash.replace(/^#\/?/, ''));
   const [a, b] = h.split('/');
+  if (VIEW_ONLY) return a === 'times' ? { name: 'times', line: b || '', tab: 'times' } : { name: 'home', tab: 'home' };
   if (a === 'run' && b) return { name: 'run', id: b, tab: 'home' };
   if (a === 'history') return { name: 'history', tab: 'home' };
   if (a === 'times') return { name: 'times', line: b || '', tab: 'times' };
@@ -370,7 +374,7 @@ function setChrome(title, subtitle, back = false) {
   $('#subtitle').hidden = !subtitle;
   $('#backBtn').hidden = !back;
   $('#mockChip').hidden = !isMock();
-  $('#checksBtn').hidden = route().name === 'history';
+  $('#checksBtn').hidden = VIEW_ONLY || route().name === 'history';
   document.body.dataset.view = route().name;
   document.title = title === 'קווי טבריה' ? title : `${title} · קווי טבריה`;
   const tab = route().tab;
@@ -510,6 +514,7 @@ async function makeLineVideo(el) {
     }
     toast(`יצירת סרטון לקו ${line} התחילה. זה לוקח כמה דקות.`);
     const sec = el.closest('.line-pick'); if (sec) redrawLineSection(sec);
+    const bub = el.closest('.bubble'); if (bub) redrawBubble(bub);
     schedulePoll(pollEvery());
   } catch (e) {
     el.disabled = false;
@@ -566,12 +571,24 @@ function observeVideos(root = document) {
   }
   slots.forEach((s) => videoObserver.observe(s));
 }
+function redrawBubble(card) {
+  const f = card && findGroup(card.dataset.gid);
+  if (!f) return;
+  const tmp = document.createElement('div');
+  tmp.innerHTML = bubble(f.g, f.run);
+  const n = tmp.firstElementChild;
+  card.replaceWith(n);
+  observeVideos(n);
+  const box = $('#chat'); if (box) box.dataset.html = '';
+}
 function updateGroupSlots() {
   $$('.gcard[data-gid]').forEach((card) => {
     const f = findGroup(card.dataset.gid);
     if (!f) return;
     const slot = $('.vslot', card);
-    if (slot && slot.dataset.status !== (f.g.video_status || 'none')) {
+    const shown = card.classList.contains('bubble') ? bubbleView(f.g, f.run).v : f.g;
+    const tabsNow = card.classList.contains('bubble') ? bubbleTabs(f.g, f.run).join(',') : '';
+    if (slot && (slot.dataset.status !== ((shown && shown.video_status) || 'none') || (card.dataset.tabs || '') !== tabsNow)) {
       const open = card.closest('details');
       const tmp = document.createElement('div');
       tmp.innerHTML = card.classList.contains('bubble') ? bubble(f.g, f.run) : groupCard(f.g);
@@ -684,6 +701,7 @@ document.addEventListener('click', async (e) => {
   }
   if (act === 'pick-line') { pickLine(el); return; }
   if (act === 'make-line') { makeLineVideo(el); return; }
+  if (act === 'btab') { state.bTab[el.dataset.g] = el.dataset.line; redrawBubble(el.closest('.bubble')); return; }
   if (act === 'goto-line') { state.linePick[el.dataset.run] = el.dataset.line; location.hash = `#run/${el.dataset.run}`; return; }
   if (act === 'tt-share') { shareTimetable(); return; }
   const f = el.dataset.gid ? findGroup(el.dataset.gid) : null;
@@ -776,33 +794,61 @@ function feedItems() {
   }
   return items.sort((a, b) => a.eff.localeCompare(b.eff) || Date.parse(a.run.created_at) - Date.parse(b.run.created_at) || (a.g.id - b.g.id));
 }
+// בועה של שינוי: לשונית "כללי" (הסרטון המשותף) + לשונית לכל קו (סרטון והודעה רק של הקו, עם כל השינויים שלו)
+state.bTab = {}; // groupId -> קו שנבחר ('' = כללי)
+const lineVideoOf = (run, line) => (run.line_videos || []).find((x) => String(x.line) === String(line));
+function bubbleTabs(g, run) {
+  const lines = sortLines(g.lines);
+  if (g.kind === 'timetable' || !lines.length) return [];
+  // קו יחיד בלי סרטון קו משלו = הסרטון הכללי הוא הסרטון שלו
+  if (lines.length === 1 && !lineVideoOf(run, lines[0])) return [];
+  if (VIEW_ONLY) { const ok = lines.filter((l) => lineVideoOf(run, l)); return ok.length ? ok : []; }
+  return lines;
+}
+function bubbleView(g, run) {
+  const sel = state.bTab[g.id] || '';
+  if (!sel || !bubbleTabs(g, run).includes(sel)) return { sel: '', v: g };
+  return { sel, v: lineVideoOf(run, sel) || null };
+}
 function bubble(g, run) {
   const tt = g.kind === 'timetable';
-  const st = g.video_status || 'none';
+  const tabs = bubbleTabs(g, run);
+  const { sel, v } = bubbleView(g, run);
+  const view = v || { id: null, video_status: 'none', message: '' };
+  const st = view.video_status || 'none';
   const ready = st === 'ready';
   const eff = g.effective_from || dayKey(run.created_at);
   const d = relDays(eff);
   const tag = d < 0 ? '<span class="b-tag done">✓ כבר בתוקף</span>'
     : d === 0 ? '<span class="b-tag now">נכנס לתוקף היום</span>'
     : `<span class="b-tag soon">בעוד ${d === 1 ? 'יום' : `${d} ימים`}</span>`;
-  const msg = g.message || g.title || '';
+  const msg = sel ? (view.message || (v ? `הטקסט של קו ${sel} יוכן יחד עם הסרטון שלו.` : '')) : (g.message || g.title || '');
   const long = msg.split('\n').length > 11 || msg.length > 480;
   const chips = sortLines(g.lines).map((l) => tt
     ? `<a class="line-num tap" href="#times/${encodeURIComponent(l)}" aria-label="לוח הזמנים של קו ${esc(l)}">${esc(l)}</a>`
-    : `<button type="button" class="line-num tap" data-act="goto-line" data-run="${esc(run.id)}" data-line="${esc(l)}" aria-label="סרטון לקו ${esc(l)}">${esc(l)}</button>`).join('');
+    : `<span class="line-num" aria-label="קו ${esc(l)}">${esc(l)}</span>`).join('');
+  const tabRow = tabs.length ? `<div class="b-tabs" role="tablist" aria-label="בחירת סרטון">
+      <button type="button" role="tab" class="b-tab ${sel ? '' : 'on'}" aria-selected="${!sel}" data-act="btab" data-g="${esc(g.id)}" data-line="">כללי</button>
+      ${tabs.map((l) => { const lv = lineVideoOf(run, l); const dot = lv?.video_status === 'pending' ? '<span class="tab-dot" aria-label="בהכנה"></span>' : ''; return `<button type="button" role="tab" class="b-tab ${sel === l ? 'on' : ''}" aria-selected="${sel === l}" data-act="btab" data-g="${esc(g.id)}" data-line="${esc(l)}">קו ${esc(l)}${dot}</button>`; }).join('')}
+    </div>` : '';
+  const slot = tt ? '' : v
+    ? `<div class="vslot ${ready ? '' : 'compact'}" data-gid="${esc(view.id)}" data-status="${esc(st)}">${videoSlotInner(view)}</div>`
+    : `<div class="vslot compact" data-status="none"><div class="v-msg"><span class="v-ico">🎬</span><b>עוד אין סרטון לקו ${esc(sel)}</b><button class="btn sm" data-act="make-line" data-run="${esc(run.id)}" data-line="${esc(sel)}">צור סרטון לקו ${esc(sel)}</button></div></div>`;
+  const vid = esc(view.id ?? '');
   return `
-  <article class="gcard bubble ${d < 0 ? 'past' : ''} ${tt ? 'tt' : ''}" data-gid="${esc(g.id)}">
+  <article class="gcard bubble ${d < 0 ? 'past' : ''} ${tt ? 'tt' : ''}" data-gid="${esc(g.id)}" data-tabs="${esc(tabs.join(','))}">
     <div class="b-head"><span class="b-ico" aria-hidden="true">${tt ? '🕒' : '🚌'}</span><div class="lines">${chips}</div>${tag}</div>
-    ${tt ? '' : `<div class="vslot ${ready ? '' : 'compact'}" data-gid="${esc(g.id)}" data-status="${esc(st)}">${videoSlotInner(g)}</div>`}
+    ${tabRow}
+    ${slot}
     <div class="msg-text ${long ? 'clamped' : ''}">${waFormat(msg)}</div>
     ${long ? '<button class="linkbtn small" data-act="expand">קרא עוד</button>' : ''}
     <div class="b-actions">
-      <button class="bact wa" data-act="share" data-gid="${esc(g.id)}">${ICON.wa}<span>וואטסאפ</span></button>
-      <button class="bact" data-act="copy" data-gid="${esc(g.id)}" ${msg ? '' : 'disabled'}>${ICON.copy}<span>העתק</span></button>
+      <button class="bact wa" data-act="share" data-gid="${vid}" ${v && view.message ? '' : 'disabled'}>${ICON.wa}<span>וואטסאפ</span></button>
+      <button class="bact" data-act="copy" data-gid="${vid}" ${v && view.message ? '' : 'disabled'}>${ICON.copy}<span>העתק</span></button>
       ${tt ? `<a class="bact" href="#times/${encodeURIComponent(sortLines(g.lines)[0] || '')}">🕒<span>לוח זמנים</span></a>`
-        : `<button class="bact" data-act="download" data-gid="${esc(g.id)}" ${ready ? '' : 'disabled'}>${ICON.dl}<span>הורד</span></button>`}
+        : `<button class="bact" data-act="download" data-gid="${vid}" ${ready ? '' : 'disabled'}>${ICON.dl}<span>הורד</span></button>`}
     </div>
-    <div class="b-time">נמצא בבדיקה של ${esc(whenShort(run.created_at))}${!tt && ready ? ` · <button class="linkbtn tiny" data-act="rerender" data-gid="${esc(g.id)}">צור מחדש</button>` : ''}</div>
+    <div class="b-time">נמצא בבדיקה של ${esc(whenShort(run.created_at))}${!tt && ready ? ` · <button class="linkbtn tiny" data-act="rerender" data-gid="${vid}">צור מחדש</button>` : ''}</div>
   </article>`;
 }
 function lastCheckNote() {
@@ -1321,7 +1367,7 @@ document.addEventListener('visibilitychange', () => {
   if (needsPoll()) schedulePoll(0);
   else if (route().name === 'home') renderHome({ refresh: true });
 });
-if ('serviceWorker' in navigator) {
+if ('serviceWorker' in navigator && !VIEW_ONLY) {
   window.addEventListener('load', () => navigator.serviceWorker.register('sw.js').catch(() => {}));
   // לחיצה על התראה כשהאפליקציה כבר פתוחה
   navigator.serviceWorker.addEventListener('message', (e) => {
