@@ -359,3 +359,11 @@ body[data-view="home"] main { padding-inline: 10px; }
 .tab-dot { inline-size: 7px; block-size: 7px; border-radius: 50%; background: #e0a100; }
 /* קישור לצפייה בלבד */
 .view-only [data-act="rerender"], .view-only [data-act="make-line"], .view-only [data-act="trigger"], .view-only a[href="#history"], .view-only #checksBtn { display: none !important; }
+/* אייפון */
+html { -webkit-text-size-adjust: 100%; text-size-adjust: 100%; }
+a, button { -webkit-tap-highlight-color: transparent; touch-action: manipulation; }
+body { min-height: 100dvh; }
+.topbar { padding-inline: max(14px, env(safe-area-inset-left)) max(14px, env(safe-area-inset-right)); }
+.ios-tip { margin: 10px 0 0; display: flex; flex-wrap: wrap; gap: 4px 8px; align-items: center; }
+.ios-tip .linkbtn { margin-inline-start: auto; }
+video { -webkit-user-select: none; background: #000; }

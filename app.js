@@ -620,6 +620,10 @@ async function getVideoBlob(g) {
   state.videoBlobs.set(k, blob);
   return blob;
 }
+// אייפון / אייפד (גם אייפד שמזדהה כמק)
+const IS_IOS = /iPad|iPhone|iPod/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+const IS_STANDALONE = window.navigator.standalone === true || matchMedia('(display-mode: standalone)').matches;
+if (IS_IOS) document.documentElement.classList.add('ios');
 function openWhatsAppText(text) {
   window.open(`https://wa.me/?text=${encodeURIComponent(text)}`, '_blank', 'noopener');
 }
@@ -628,24 +632,27 @@ async function shareGroup(g, btn) {
   const ready = g.video_status === 'ready';
   if (ready && navigator.canShare) {
     const had = state.videoBlobs.has(String(g.id));
+    const label = btn.innerHTML;
     let file = null;
     try {
-      if (!had) { btn.disabled = true; btn.innerHTML = `<span class="spinner"></span> מכין סרטון לשיתוף…`; }
+      if (!had) { btn.disabled = true; btn.innerHTML = `<span class="spinner"></span> מכין…`; }
       const blob = await getVideoBlob(g);
       file = new File([blob], fileName(g), { type: 'video/mp4' });
     } catch (e) {
       toast(`${e.message}. משתף טקסט בלבד.`, 'err');
     } finally {
-      btn.disabled = false; btn.innerHTML = `${ICON.wa} שתף בוואטסאפ`;
+      btn.disabled = false; btn.innerHTML = label;
     }
     if (file && navigator.canShare({ files: [file], text })) {
-      copyText(text); // גיבוי: חלק מהגרסאות של וואטסאפ מתעלמות מהטקסט
+      copyText(text); // גיבוי: וואטסאפ (בעיקר באייפון) לפעמים מתעלם מהטקסט שמצורף לסרטון
       try {
         await navigator.share({ files: [file], text });
+        if (IS_IOS) toast('אם הטקסט לא הופיע בוואטסאפ – הוא כבר מועתק, רק להדביק', '', 5000);
         return;
       } catch (e) {
         if (e.name === 'AbortError') return;
-        if (e.name === 'NotAllowedError') { toast('הסרטון מוכן – לחץ שוב על "שתף בוואטסאפ"', '', 4500); return; }
+        // ספארי דורש שהשיתוף יתחיל מיד אחרי הלחיצה; אחרי ההורדה הראשונה הסרטון שמור ולחיצה נוספת עובדת
+        if (e.name === 'NotAllowedError') { toast('הסרטון מוכן – לחץ שוב על "וואטסאפ"', '', 4500); return; }
       }
     }
   }
@@ -661,6 +668,17 @@ async function downloadGroup(g, btn) {
   btn.innerHTML = `<span class="spinner dark"></span> מוריד…`;
   try {
     const blob = await getVideoBlob(g);
+    // באייפון הורדה רגילה נשמרת ב"קבצים" – דרך תפריט השיתוף אפשר "שמור סרטון" ישר לתמונות
+    if (IS_IOS && navigator.canShare) {
+      const file = new File([blob], fileName(g), { type: 'video/mp4' });
+      if (navigator.canShare({ files: [file] })) {
+        try { await navigator.share({ files: [file] }); return; }
+        catch (e) {
+          if (e.name === 'AbortError') return;
+          if (e.name === 'NotAllowedError') { toast('הסרטון מוכן – לחץ שוב על "הורד" ובחר "שמור סרטון"', '', 5000); return; }
+        }
+      }
+    }
     const a = document.createElement('a');
     a.href = URL.createObjectURL(blob); a.download = fileName(g);
     document.body.appendChild(a); a.click(); a.remove();
@@ -901,7 +919,10 @@ if ('scrollRestoration' in history) history.scrollRestoration = 'manual';
 window.addEventListener('load', () => { if (route().name === 'home' && !state.userScrolled) toToday(); });
 async function renderHome({ refresh = false } = {}) {
   setChrome('קווי טבריה', 'שינויים בקווים · מהיום והלאה');
-  $('#view').innerHTML = `<div id="chat" class="chat"></div><button class="fab-today" id="toToday" type="button" aria-label="קפוץ להיום">היום ↓</button>`;
+  const iosTip = IS_IOS && !IS_STANDALONE && !VIEW_ONLY && !localStorage.getItem('kavim.iosTip')
+    ? `<div class="notice ios-tip"><b>להתקנה באייפון:</b> ב-Safari לוחצים על כפתור השיתוף <span aria-hidden="true">⬆</span> ← "הוסף למסך הבית". כך האפליקציה נפתחת במסך מלא ואפשר לקבל התראות.<button class="linkbtn small" id="iosTipX">הבנתי</button></div>` : '';
+  $('#view').innerHTML = `${iosTip}<div id="chat" class="chat"></div><button class="fab-today" id="toToday" type="button" aria-label="קפוץ להיום">היום ↓</button>`;
+  if (iosTip) $('#iosTipX').onclick = () => { localStorage.setItem('kavim.iosTip', '1'); $('.ios-tip').remove(); };
   $('#toToday').onclick = () => toToday(true);
   state.userScrolled = false;
   refreshChat();
@@ -1214,7 +1235,7 @@ async function renderSettings(opts = {}) {
     ${opts.notice ? `<div class="notice info">${esc(opts.notice)}</div>` : ''}
     <div class="section-title"><h2>התראות</h2></div>
     <div class="card stack">
-      ${switchHTML('pushToggle', 'התראה כשיש שינויים', supported ? 'הבדיקה רצה כל לילה ב-01:00. אם נמצאו שינויים, תגיע התראה ב-06:00.' : 'הטלפון או הדפדפן הזה לא תומכים בהתראות. התקן את האפליקציה למסך הבית ונסה שוב.', false, !supported)}
+      ${switchHTML('pushToggle', 'התראה כשיש שינויים', supported ? 'הבדיקה רצה כל לילה ב-01:00. אם נמצאו שינויים, תגיע התראה ב-06:00.' : (IS_IOS && !IS_STANDALONE ? 'באייפון התראות עובדות רק מהאפליקציה שעל מסך הבית: ב-Safari לוחצים על כפתור השיתוף ⬆ ← "הוסף למסך הבית", ופותחים משם (iOS 16.4 ומעלה).' : 'הטלפון או הדפדפן הזה לא תומכים בהתראות. התקן את האפליקציה למסך הבית ונסה שוב.'), false, !supported)}
       <div class="muted small" id="pushState"></div>
     </div>
 
