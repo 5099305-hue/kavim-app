@@ -286,3 +286,69 @@ button.line-num { border: 0; cursor: pointer; font-family: inherit; }
 .line-num.sel { box-shadow: 0 0 0 3px var(--brand-soft); }
 .line-slot .gcard { margin-block-start: 8px; }
 .line-pick { scroll-margin-block-start: 90px; }
+
+/* ---------- כפתור "בדיקות" בסרגל העליון ---------- */
+.top-pill { display: inline-flex; align-items: center; gap: 6px; padding: 8px 12px; min-block-size: 44px; border-radius: 999px; background: rgba(255,255,255,.16); color: inherit; text-decoration: none; font-weight: 700; font-size: .9rem; }
+.top-pill svg { inline-size: 20px; block-size: 20px; }
+@media (prefers-color-scheme: dark) { .top-pill { background: var(--card-2); } }
+
+/* ---------- צ'אט השינויים (בסגנון וואטסאפ) ---------- */
+body[data-view="home"] { --chat-bg: #efe9e1; background: var(--chat-bg); }
+@media (prefers-color-scheme: dark) { body[data-view="home"] { --chat-bg: #0b1416; } }
+body[data-view="home"] main { padding-inline: 10px; }
+.chat { display: flex; flex-direction: column; gap: 8px; padding-block-end: 8px; }
+.day-sep { display: flex; justify-content: center; margin-block: 10px 2px; scroll-margin-block-start: 86px; }
+.day-sep span { background: var(--card); color: var(--muted); font-size: .82rem; font-weight: 700; padding: 5px 14px; border-radius: 10px; box-shadow: 0 1px 1px rgba(0,0,0,.08); }
+.day-sep.today span { background: var(--brand); color: #fff; }
+@media (prefers-color-scheme: dark) { .day-sep.today span { color: #0b1a1c; } }
+.sys-msg { align-self: center; text-align: center; background: #fff8d6; color: #5b4a12; border-radius: 10px; padding: 7px 14px; font-size: .86rem; max-inline-size: 92%; box-shadow: 0 1px 1px rgba(0,0,0,.06); display: flex; flex-direction: column; align-items: center; gap: 2px; }
+.sys-msg .spinner { display: inline-block; vertical-align: middle; inline-size: 16px; block-size: 16px; border-width: 2px; }
+@media (prefers-color-scheme: dark) { .sys-msg { background: #1d2a2c; color: var(--muted); } }
+
+.bubble { align-self: flex-start; inline-size: min(100%, 470px); margin: 0; border-radius: 4px 16px 16px 16px; border: 0; padding: 10px 12px 6px; box-shadow: 0 1px 1.5px rgba(0,0,0,.13); position: relative; }
+.bubble::before { content: ""; position: absolute; inset-block-start: 0; inset-inline-start: -7px; border: 8px solid transparent; border-block-start-color: var(--card); border-inline-end-color: var(--card); border-inline-end-width: 0; }
+.bubble.past { opacity: .78; }
+.bubble.past .b-head .line-num { filter: saturate(.5); }
+.bubble > * + * { margin-block-start: 8px; }
+.b-head { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.b-head .lines { margin: 0; flex: 1; }
+.b-head .line-num { block-size: 30px; min-inline-size: 42px; font-size: .98rem; text-decoration: none; }
+.b-ico { font-size: 1.3rem; }
+.b-tag { font-size: .76rem; font-weight: 700; padding: 3px 9px; border-radius: 999px; white-space: nowrap; }
+.b-tag.done { background: var(--card-2); color: var(--muted); }
+.b-tag.now { background: var(--warn-bg); color: var(--warn); }
+.b-tag.soon { background: var(--info-bg); color: var(--info); }
+.bubble .vslot { max-block-size: 52vh; border-radius: 10px; }
+.bubble .vslot.compact { min-block-size: 110px; }
+.bubble .msg-text { font-size: .97rem; }
+.bubble .msg-text.clamped { max-block-size: 14em; }
+.b-actions { display: grid; grid-template-columns: repeat(3, 1fr); gap: 6px; border-block-start: 1px solid var(--border); padding-block-start: 8px; }
+.bact { display: flex; flex-direction: column; align-items: center; gap: 2px; min-block-size: 52px; justify-content: center; border: 0; border-radius: 10px; background: transparent; color: var(--brand); font-size: .8rem; font-weight: 700; cursor: pointer; text-decoration: none; }
+.bact svg { inline-size: 22px; block-size: 22px; }
+.bact.wa { color: var(--wa); }
+.bact:active { background: var(--brand-soft); }
+.bact:disabled { opacity: .4; }
+.b-time { text-align: end; color: var(--muted); font-size: .74rem; }
+.linkbtn.tiny { min-block-size: 0; padding: 0 2px; font-size: .78rem; display: inline; }
+.fab-today { position: fixed; inset-inline-start: 14px; inset-block-end: calc(var(--tabbar-h) + 16px + env(safe-area-inset-bottom)); z-index: 9; border: 0; border-radius: 999px; padding: 10px 16px; background: var(--card); color: var(--brand); font-weight: 700; box-shadow: 0 3px 12px rgba(0,0,0,.2); cursor: pointer; min-block-size: 44px; }
+
+/* ---------- לוחות זמנים ---------- */
+.line-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(64px, 1fr)); gap: 8px; margin-block-start: 8px; }
+.line-grid .line-num { block-size: 52px; font-size: 1.15rem; text-decoration: none; }
+.tt-change { display: flex; align-items: center; gap: 12px; background: var(--card); border: 1px solid var(--border); border-radius: 14px; padding: 10px 14px; color: inherit; text-decoration: none; box-shadow: var(--shadow); min-block-size: 60px; }
+.tt-change > span:nth-child(2) { flex: 1; }
+.tt-change .chev { transform: rotate(90deg); }
+.week-nav { display: flex; align-items: center; justify-content: space-between; gap: 10px; background: var(--card); border: 1px solid var(--border); border-radius: 14px; padding: 8px; position: sticky; inset-block-start: 76px; z-index: 5; }
+.week-nav .wk { text-align: center; flex: 1; }
+.icon-btn.light { background: var(--brand-soft); color: var(--brand); font-size: 1.6rem; font-weight: 700; }
+.tdir h3 { font-size: 1.15rem; }
+.tday { margin-block-start: 14px; }
+.tday-h { font-weight: 700; margin-block-end: 6px; }
+.tgrid { display: grid; grid-template-columns: repeat(auto-fill, minmax(64px, 1fr)); gap: 6px; }
+.tchip { display: inline-grid; place-items: center; block-size: 36px; border-radius: 9px; background: var(--card-2); border: 1px solid var(--border); font-variant-numeric: tabular-nums; font-weight: 500; font-size: .98rem; padding-inline: 6px; }
+.tchip.add { background: var(--ok-bg); color: var(--ok); border-color: transparent; font-weight: 700; }
+.tchip.rem { background: var(--err-bg); color: var(--err); border-color: transparent; text-decoration: line-through; }
+.notice .tchip { block-size: 26px; display: inline-grid; }
+.bubble .vslot { inline-size: 72%; margin-inline: 0 auto; }
+.bubble .vslot.compact { inline-size: 100%; }
+.wk-btn { border: 0; border-radius: 10px; background: var(--brand-soft); color: var(--brand); font-weight: 700; min-block-size: 44px; padding-inline: 12px; cursor: pointer; white-space: nowrap; }

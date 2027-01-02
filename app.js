@@ -207,6 +207,16 @@ async function mockApi(action, { method = 'GET', params = {}, body } = {}) {
     case 'templates':
       if (method === 'POST') { writeJSON(LS.mockTemplates, body); return { ok: true, templates: body, defaults: MOCK_DEFAULTS }; }
       return { templates: readJSON(LS.mockTemplates, null) || MOCK_DEFAULTS, defaults: MOCK_DEFAULTS };
+    case 'timetable': {
+      if (!params.line) return { lines: ['39', '849', '850', '851', '969'] };
+      const base = ['06:10', '07:00', '08:30', '10:00', '12:15', '14:00', '16:30', '18:00', '20:45'];
+      return { line: params.line, directions: [
+        { to: 'התחנה המרכזית', from: 'קריית שמואל', days: [
+          { label: 'א׳–ה׳', days: [0, 1, 2, 3, 4], times: [...base.filter((t) => t !== '12:15'), '13:10'].sort(), added: ['13:10'], removed: ['12:15'] },
+          { label: 'ו׳', days: [5], times: base.slice(0, 5), added: [], removed: [] },
+          { label: 'ש׳', days: [6], times: ['19:30', '21:00'], added: [], removed: [] }] },
+        { to: 'קריית שמואל', from: 'התחנה המרכזית', days: [{ label: 'א׳–ה׳', days: [0, 1, 2, 3, 4], times: base, added: [], removed: [] }] }] };
+    }
     case 'vapid': return { publicKey: '' };
     case 'subscribe': localStorage.setItem(LS.mockPush, '1'); return { ok: true };
     case 'unsubscribe': localStorage.removeItem(LS.mockPush); return { ok: true };
@@ -315,7 +325,8 @@ async function pollOnce() {
       if (fresh) {
         localStorage.removeItem(LS.pending);
         toast(fresh.status === 'changes' ? 'הבדיקה הסתיימה: נמצאו שינויים' : `הבדיקה הסתיימה: ${stInfo(fresh.status).short}`, fresh.status === 'error' ? 'err' : 'ok');
-        if (route().name === 'home') { renderHome(); return afterPoll(); }
+        if (route().name === 'home') { refreshChat(); return afterPoll(); }
+        if (route().name === 'history') { renderHistory(); return afterPoll(); }
       }
     }
     // עדכון סטטוס סרטונים
@@ -332,7 +343,8 @@ async function pollOnce() {
     writeJSON(LS.watch, w);
     updateGroupSlots();
     refreshLineSections();
-    if (route().name === 'home') updateHomeTop();
+    updateHomeTop();
+    if (route().name === 'home') refreshChat();
   } catch (e) {
     if (e.code === 'auth') { localStorage.removeItem(LS.pending); toast(e.message, 'err', 5000); updateHomeTop(); return; }
   }
@@ -346,8 +358,9 @@ function afterPoll() { if (needsPoll()) schedulePoll(pollEvery()); }
 function route() {
   const h = decodeURIComponent(location.hash.replace(/^#\/?/, ''));
   const [a, b] = h.split('/');
-  if (a === 'run' && b) return { name: 'run', id: b, tab: 'history' };
-  if (a === 'history') return { name: 'history', tab: 'history' };
+  if (a === 'run' && b) return { name: 'run', id: b, tab: 'home' };
+  if (a === 'history') return { name: 'history', tab: 'home' };
+  if (a === 'times') return { name: 'times', line: b || '', tab: 'times' };
   if (a === 'settings') return { name: 'settings', tab: 'settings' };
   return { name: 'home', tab: 'home' };
 }
@@ -357,6 +370,8 @@ function setChrome(title, subtitle, back = false) {
   $('#subtitle').hidden = !subtitle;
   $('#backBtn').hidden = !back;
   $('#mockChip').hidden = !isMock();
+  $('#checksBtn').hidden = route().name === 'history';
+  document.body.dataset.view = route().name;
   document.title = title === 'קווי טבריה' ? title : `${title} · קווי טבריה`;
   const tab = route().tab;
   $$('.tab').forEach((t) => { const on = t.dataset.tab === tab; t.classList.toggle('active', on); t.toggleAttribute('aria-current', on); });
@@ -369,6 +384,7 @@ function render() {
   const r = route();
   if (r.name === 'settings') return renderSettings();
   if (r.name === 'history') return renderHistory();
+  if (r.name === 'times') return renderTimes(r.line);
   if (r.name === 'run') return renderRun(r.id);
   return renderHome({ refresh: true });
 }
@@ -558,7 +574,7 @@ function updateGroupSlots() {
     if (slot && slot.dataset.status !== (f.g.video_status || 'none')) {
       const open = card.closest('details');
       const tmp = document.createElement('div');
-      tmp.innerHTML = groupCard(f.g);
+      tmp.innerHTML = card.classList.contains('bubble') ? bubble(f.g, f.run) : groupCard(f.g);
       card.replaceWith(tmp.firstElementChild);
       if (!open || open.open) observeVideos();
     }
@@ -661,13 +677,15 @@ document.addEventListener('click', async (e) => {
   if (!el) return;
   const act = el.dataset.act;
   if (act === 'expand') {
-    const t = $('.msg-text', el.closest('.msg-box'));
+    const t = $('.msg-text', el.closest('.msg-box, .bubble'));
     const c = t.classList.toggle('clamped');
-    el.textContent = c ? 'הצג הכל' : 'הצג פחות';
+    el.textContent = c ? (el.closest('.bubble') ? 'קרא עוד' : 'הצג הכל') : 'הצג פחות';
     return;
   }
   if (act === 'pick-line') { pickLine(el); return; }
   if (act === 'make-line') { makeLineVideo(el); return; }
+  if (act === 'goto-line') { state.linePick[el.dataset.run] = el.dataset.line; location.hash = `#run/${el.dataset.run}`; return; }
+  if (act === 'tt-share') { shareTimetable(); return; }
   const f = el.dataset.gid ? findGroup(el.dataset.gid) : null;
   if (!f) return;
   const g = f.g;
@@ -739,28 +757,108 @@ function updateHomeTop() {
     }, 1000);
   }
 }
-function homeChangesHTML() {
-  const runs = doneRuns();
-  if (state.runs === null && !runs.length) return `<div class="section-title"><h2>השינויים האחרונים</h2></div>${skeletonCard()}`;
-  const ch = runs.find((r) => r.status === 'changes' && (r.groups || []).length);
-  if (!ch) {
-    return runs.length ? `<div class="section-title"><h2>השינויים האחרונים</h2></div><div class="card empty"><span class="big">✅</span>לא נמצאו שינויים ב-30 הימים האחרונים.</div>` : '';
-  }
-  const isLatest = ch === runs[0];
-  return `
-    <div class="section-title"><h2>${ch.groups.length === 1 ? 'השינוי' : 'השינויים'} ${isLatest ? 'מהבדיקה האחרונה' : 'האחרונים'}</h2>
-      <a class="linkbtn small" href="#run/${esc(ch.id)}">פרטים</a></div>
-    ${isLatest ? '' : `<div class="muted small" style="margin-inline:4px">מהבדיקה של ${esc(whenShort(ch.created_at))}</div>`}
-    ${ch.groups.map(groupCard).join('')}
-    ${lineSectionHTML(ch)}`;
+/* ---------- צ'אט השינויים: כל שינוי הוא הודעה, לפי התאריך שבו הוא נכנס לתוקף ---------- */
+const todayIso = () => dayKey(Date.now());
+const relDays = (iso) => Math.round((Date.parse(`${iso}T00:00:00Z`) - Date.parse(`${todayIso()}T00:00:00Z`)) / DAY);
+function effLabel(iso) {
+  const d = relDays(iso);
+  if (d === 0) return 'היום';
+  if (d === 1) return 'מחר';
+  if (d === -1) return 'אתמול';
+  return fmtEffective(iso);
 }
+function feedItems() {
+  const items = [], seen = new Set();
+  for (const r of doneRuns()) for (const g of (r.groups || [])) {
+    if (g.kind === 'line' || seen.has(String(g.id))) continue;
+    seen.add(String(g.id));
+    items.push({ g, run: r, eff: g.effective_from || dayKey(r.created_at) });
+  }
+  return items.sort((a, b) => a.eff.localeCompare(b.eff) || Date.parse(a.run.created_at) - Date.parse(b.run.created_at) || (a.g.id - b.g.id));
+}
+function bubble(g, run) {
+  const tt = g.kind === 'timetable';
+  const st = g.video_status || 'none';
+  const ready = st === 'ready';
+  const eff = g.effective_from || dayKey(run.created_at);
+  const d = relDays(eff);
+  const tag = d < 0 ? '<span class="b-tag done">✓ כבר בתוקף</span>'
+    : d === 0 ? '<span class="b-tag now">נכנס לתוקף היום</span>'
+    : `<span class="b-tag soon">בעוד ${d === 1 ? 'יום' : `${d} ימים`}</span>`;
+  const msg = g.message || g.title || '';
+  const long = msg.split('\n').length > 11 || msg.length > 480;
+  const chips = sortLines(g.lines).map((l) => tt
+    ? `<a class="line-num tap" href="#times/${encodeURIComponent(l)}" aria-label="לוח הזמנים של קו ${esc(l)}">${esc(l)}</a>`
+    : `<button type="button" class="line-num tap" data-act="goto-line" data-run="${esc(run.id)}" data-line="${esc(l)}" aria-label="סרטון לקו ${esc(l)}">${esc(l)}</button>`).join('');
+  return `
+  <article class="gcard bubble ${d < 0 ? 'past' : ''} ${tt ? 'tt' : ''}" data-gid="${esc(g.id)}">
+    <div class="b-head"><span class="b-ico" aria-hidden="true">${tt ? '🕒' : '🚌'}</span><div class="lines">${chips}</div>${tag}</div>
+    ${tt ? '' : `<div class="vslot ${ready ? '' : 'compact'}" data-gid="${esc(g.id)}" data-status="${esc(st)}">${videoSlotInner(g)}</div>`}
+    <div class="msg-text ${long ? 'clamped' : ''}">${waFormat(msg)}</div>
+    ${long ? '<button class="linkbtn small" data-act="expand">קרא עוד</button>' : ''}
+    <div class="b-actions">
+      <button class="bact wa" data-act="share" data-gid="${esc(g.id)}">${ICON.wa}<span>וואטסאפ</span></button>
+      <button class="bact" data-act="copy" data-gid="${esc(g.id)}" ${msg ? '' : 'disabled'}>${ICON.copy}<span>העתק</span></button>
+      ${tt ? `<a class="bact" href="#times/${encodeURIComponent(sortLines(g.lines)[0] || '')}">🕒<span>לוח זמנים</span></a>`
+        : `<button class="bact" data-act="download" data-gid="${esc(g.id)}" ${ready ? '' : 'disabled'}>${ICON.dl}<span>הורד</span></button>`}
+    </div>
+    <div class="b-time">נמצא בבדיקה של ${esc(whenShort(run.created_at))}${!tt && ready ? ` · <button class="linkbtn tiny" data-act="rerender" data-gid="${esc(g.id)}">צור מחדש</button>` : ''}</div>
+  </article>`;
+}
+function lastCheckNote() {
+  const runs = doneRuns();
+  const p = pending();
+  const last = runs[0];
+  const txt = p ? '<span class="spinner dark"></span> בדיקה רצה עכשיו בענן…'
+    : last ? `נבדק לאחרונה ${esc(whenShort(last.created_at))} · ${esc(stInfo(last.status).short)}` : 'עוד לא בוצעה בדיקה';
+  return `<div class="sys-msg">${txt}<br><span class="muted small">בדיקה אוטומטית כל לילה ב-01:00 · התראה ב-06:00 אם יש שינויים</span><br><a class="linkbtn small" href="#history">כל הבדיקות ←</a></div>`;
+}
+function chatHTML() {
+  const runs = doneRuns();
+  if (state.runs === null && !runs.length && !state.loadError) return skeletonCard() + skeletonCard();
+  const items = feedItems();
+  const t = todayIso();
+  const past = items.filter((i) => i.eff < t).length;
+  let html = state.loadError ? `<div class="notice warn">${esc(state.loadError)}${runs.length ? ' מוצגים הנתונים השמורים.' : ''}</div>` : '';
+  html += `<div class="sys-msg muted small">${past ? '⬆ למעלה: שינויים שכבר נכנסו לתוקף (30 הימים האחרונים)' : 'אין שינויים קודמים מ-30 הימים האחרונים'}</div>`;
+  let last = null, todayShown = false;
+  const todaySep = `<div class="day-sep today" id="todaySep"><span>היום · ${esc(fmtEffective(t))}</span></div>`;
+  for (const it of items) {
+    if (!todayShown && it.eff >= t) {
+      html += todaySep; todayShown = true; last = t;
+      if (it.eff > t) html += '<div class="sys-msg muted small">אין שינויים שנכנסים לתוקף היום</div>';
+    }
+    if (it.eff !== last) { html += `<div class="day-sep"><span>${esc(effLabel(it.eff))}</span></div>`; last = it.eff; }
+    html += bubble(it.g, it.run);
+  }
+  if (!todayShown) html += `${todaySep}<div class="sys-msg muted small">אין שינויים שנכנסים לתוקף מהיום והלאה</div>`;
+  return html + lastCheckNote();
+}
+function toToday(smooth = false) {
+  const s = $('#todaySep');
+  if (s) s.scrollIntoView({ block: 'start', behavior: smooth ? 'smooth' : 'auto' });
+}
+function refreshChat() {
+  const box = $('#chat');
+  if (!box) return;
+  const html = chatHTML();
+  if (box.dataset.html === html) return;
+  const y = window.scrollY;
+  box.innerHTML = html; box.dataset.html = html;
+  observeVideos(box);
+  // עד שהמשתמש גולל בעצמו – המסך נשאר מכוון ל"היום"
+  if (!state.userScrolled) toToday(); else window.scrollTo(0, y);
+}
+state.userScrolled = false;
+['touchstart', 'wheel', 'keydown'].forEach((ev) => window.addEventListener(ev, () => { state.userScrolled = true; }, { passive: true }));
+if ('scrollRestoration' in history) history.scrollRestoration = 'manual';
+window.addEventListener('load', () => { if (route().name === 'home' && !state.userScrolled) toToday(); });
 async function renderHome({ refresh = false } = {}) {
-  setChrome('קווי טבריה', 'שינויים בקווים לפי משרד התחבורה');
-  const changesHTML = homeChangesHTML();
-  $('#view').innerHTML = `<div id="homeTop"></div><div id="homeChanges">${changesHTML}</div>`;
-  $('#homeChanges').dataset.html = changesHTML;
-  updateHomeTop();
-  observeVideos();
+  setChrome('קווי טבריה', 'שינויים בקווים · מהיום והלאה');
+  $('#view').innerHTML = `<div id="chat" class="chat"></div><button class="fab-today" id="toToday" type="button" aria-label="קפוץ להיום">היום ↓</button>`;
+  $('#toToday').onclick = () => toToday(true);
+  state.userScrolled = false;
+  refreshChat();
   if (!refresh) return;
   try {
     await refreshRuns();
@@ -769,10 +867,7 @@ async function renderHome({ refresh = false } = {}) {
     if (state.runs === null) state.runs = cachedRuns().length ? null : [];
   }
   if (route().name !== 'home') return;
-  updateHomeTop();
-  const box = $('#homeChanges');
-  const html = homeChangesHTML();
-  if (box && box.dataset.html !== html) { box.innerHTML = html; box.dataset.html = html; observeVideos(); }
+  refreshChat();
   if (needsPoll()) schedulePoll(pending() ? 0 : pollEvery());
 }
 
@@ -802,15 +897,16 @@ const techDetailsHTML = (r) => (r.status === 'changes'
   : '');
 const runBodyHTML = (r) => `<div style="margin-block-start:12px">${runHeaderHTML(r)}</div>${(r.groups || []).map(groupCard).join('')}${lineSectionHTML(r)}${techDetailsHTML(r)}`;
 function renderHistory() {
-  setChrome('היסטוריה', 'בדיקות מ-30 הימים האחרונים');
+  setChrome('כל הבדיקות', 'בדיקות מ-30 הימים האחרונים', true);
   const draw = () => {
+    const top = `<div id="homeTop"></div><div class="section-title"><h2>היסטוריית בדיקות</h2></div>`;
     const runs = allRuns().filter((r) => Date.parse(r.created_at) >= Date.now() - KEEP_DAYS * DAY);
-    if (state.runs === null && !runs.length && !state.loadError) { $('#view').innerHTML = skeletonCard() + skeletonCard(); return; }
-    if (!runs.length) { $('#view').innerHTML = `${state.loadError ? `<div class="notice warn">${esc(state.loadError)}</div>` : ''}<div class="card empty"><span class="big">🗓️</span>אין בדיקות בחודש האחרון.</div>`; return; }
+    if (state.runs === null && !runs.length && !state.loadError) { $('#view').innerHTML = top + skeletonCard() + skeletonCard(); updateHomeTop(); return; }
+    if (!runs.length) { $('#view').innerHTML = `${top}${state.loadError ? `<div class="notice warn">${esc(state.loadError)}</div>` : ''}<div class="card empty"><span class="big">🗓️</span>אין בדיקות בחודש האחרון.</div>`; updateHomeTop(); return; }
     const open = new Set($$('details.run-item[open]').map((d) => d.dataset.run));
     const days = new Map();
     runs.forEach((r) => { const k = dayKey(r.created_at); if (!days.has(k)) days.set(k, []); days.get(k).push(r); });
-    $('#view').innerHTML = (state.loadError ? `<div class="notice warn">${esc(state.loadError)} מוצגים הנתונים השמורים.</div>` : '') +
+    $('#view').innerHTML = top + (state.loadError ? `<div class="notice warn">${esc(state.loadError)} מוצגים הנתונים השמורים.</div>` : '') +
       [...days.values()].map((list) => `
         <div class="day-title">${esc(dayLabel(list[0].created_at))}</div>
         ${list.map((r) => {
@@ -825,6 +921,7 @@ function renderHistory() {
             <div class="run-body">${open.has(String(r.id)) ? runBodyHTML(r) : ''}</div>
           </details>`;
         }).join('')}`).join('');
+    updateHomeTop();
     $$('details.run-item').forEach((d) => {
       d.addEventListener('toggle', () => {
         if (!d.open) { $$('video', d).forEach((v) => v.pause()); return; }
@@ -894,7 +991,9 @@ async function renderRun(id) {
     setChrome(`בדיקה · ${whenShort(r.created_at)}`, '', true);
     bindTech($('#view'));
     observeVideos();
+    if (state.linePick[r.id] && !scrolledLine) { scrolledLine = true; const s = $('.line-pick'); if (s) s.scrollIntoView({ block: 'start' }); }
   };
+  let scrolledLine = false;
   const local = allRuns().find((r) => String(r.id) === String(id));
   if (local) show(local); else $('#view').innerHTML = skeletonCard() + skeletonCard();
   try {
@@ -903,6 +1002,97 @@ async function renderRun(id) {
   } catch (e) {
     if (!local && route().name === 'run') $('#view').innerHTML = `<div class="notice err">${esc(e.message)}</div><a class="btn secondary" href="#history">להיסטוריה</a>`;
   }
+}
+
+/* =========================================================
+   לוחות זמנים (#times, #times/<קו>)
+   ========================================================= */
+state.tt = { lines: null, cache: new Map(), date: null, current: null };
+const shortDate = (iso) => { const [y, m, d] = iso.split('-').map(Number); return `${DAY_HE[new Date(Date.UTC(y, m - 1, d)).getUTCDay()]} ${d}.${m}`; };
+const DAY_HE = ['א׳', 'ב׳', 'ג׳', 'ד׳', 'ה׳', 'ו׳', 'ש׳'];
+const isoAdd = (iso, n) => { const d = new Date(`${iso}T00:00:00Z`); d.setUTCDate(d.getUTCDate() + n); return d.toISOString().slice(0, 10); };
+function ttChangesHTML() {
+  // שינויים בלוחות הזמנים מהבדיקות (מהיום והלאה, ואלה שנכנסו לתוקף בשבוע האחרון)
+  const items = feedItems().filter((i) => i.g.kind === 'timetable' && relDays(i.eff) >= -7);
+  if (!items.length) return '<div class="muted small" style="margin-inline:4px">לא נמצאו לאחרונה שינויים בלוחות הזמנים.</div>';
+  return items.map((i) => `<a class="tt-change" href="#times/${encodeURIComponent(sortLines(i.g.lines)[0])}">
+      <span class="line-num">${esc(sortLines(i.g.lines)[0])}</span>
+      <span><b>שינוי בשעות היציאה</b><br><span class="muted small">${relDays(i.eff) < 0 ? 'בתוקף מ' : 'החל מ'}${esc(effLabel(i.eff) === 'היום' || effLabel(i.eff) === 'מחר' ? effLabel(i.eff) : `-${fmtEffective(i.eff)}`)}</span></span>
+      ${ICON.chev}</a>`).join('');
+}
+function timesChip(t, cls = '') { return `<span class="tchip ${cls}">${cls === 'add' ? '+' : ''}${esc(t)}</span>`; }
+function dayGroupHTML(x) {
+  const all = [...(x.times || []).map((t) => ({ t, cls: (x.added || []).includes(t) ? 'add' : '' })), ...(x.removed || []).map((t) => ({ t, cls: 'rem' }))]
+    .sort((a, b) => a.t.localeCompare(b.t));
+  if (!all.length) return `<div class="tday"><div class="tday-h">${esc(x.label)}<span class="muted small"> · אין נסיעות</span></div></div>`;
+  return `<div class="tday"><div class="tday-h">${esc(x.label)}<span class="muted small"> · ${(x.times || []).length === 1 ? 'נסיעה אחת' : `${(x.times || []).length} נסיעות`}</span></div>
+    <div class="tgrid">${all.length ? all.map((o) => timesChip(o.t, o.cls)).join('') : '<span class="muted small">אין נסיעות</span>'}</div></div>`;
+}
+function ttLineHTML(d) {
+  const changed = d.directions.some((dir) => dir.days.some((x) => (x.added || []).length || (x.removed || []).length));
+  if (!d.directions.length) return '<div class="card empty"><span class="big">🕒</span>אין נסיעות לקו הזה בשבוע הזה.</div>';
+  return `${changed ? '<div class="notice info small">מסומן לעומת הקובץ הקודם: <span class="tchip add">+ירוק</span> נסיעה חדשה, <span class="tchip rem">אדום</span> נסיעה שבוטלה.</div>' : ''}
+    ${d.directions.map((dir) => `<section class="card tdir">
+      <h3>לכיוון ${esc(dir.to)}</h3>
+      <div class="muted small">יציאה מ${esc(dir.from)}</div>
+      ${dir.days.map(dayGroupHTML).join('')}
+    </section>`).join('')}
+    <button class="btn wa" data-act="tt-share">${ICON.wa} שתף את לוח הזמנים</button>`;
+}
+function shareTimetable() {
+  const d = state.tt.current;
+  if (!d) return;
+  const text = `🕒 *קו ${d.line} – לוח זמנים לשבוע מ-${fmtEffective(state.tt.date)}*\n\n` + d.directions.map((dir) =>
+    `*לכיוון ${dir.to}* (יציאה מ${dir.from}):\n` + dir.days.filter((x) => (x.times || []).length).map((x) => `${x.label}: ${x.times.join(', ')}`).join('\n')).join('\n\n');
+  if (navigator.share) navigator.share({ text }).catch((e) => { if (e.name !== 'AbortError') openWhatsAppText(text); });
+  else openWhatsAppText(text);
+}
+async function renderTimes(line) {
+  line = decodeURIComponent(line || '');
+  setChrome('לוחות זמנים', line ? `קו ${line} · שעות יציאה מתחנת המוצא` : 'שעות יציאה לפי קו, וכל שינוי בהן', !!line);
+  if (!state.tt.date) state.tt.date = todayIso();
+  const view = $('#view');
+  if (!line) {
+    const draw = () => {
+      if (route().name !== 'times' || route().line) return;
+      const lines = state.tt.lines;
+      view.innerHTML = `
+        <div class="section-title"><h2>שינויים בלוחות הזמנים</h2></div>
+        <div class="stack">${ttChangesHTML()}</div>
+        <div class="section-title"><h2>בחר קו</h2></div>
+        ${lines === null ? skeletonCard() : lines.error ? `<div class="notice err">${esc(lines.error)}</div>`
+          : `<div class="line-grid">${lines.map((l) => `<a class="line-num tap" href="#times/${encodeURIComponent(l)}">${esc(l)}</a>`).join('')}</div>`}`;
+    };
+    draw();
+    if (state.runs === null) refreshRuns().then(draw).catch(() => {});
+    if (!state.tt.lines || state.tt.lines.error) {
+      try { state.tt.lines = (await api('timetable')).lines || []; } catch (e) { state.tt.lines = { error: e.message }; }
+      draw();
+    }
+    return;
+  }
+  const draw = async () => {
+    const date = state.tt.date;
+    view.innerHTML = `
+      <div class="week-nav">
+        <button class="wk-btn" data-week="-7" aria-label="שבוע קודם">→ הקודם</button>
+        <div class="wk"><b>${esc(shortDate(date))} – ${esc(shortDate(isoAdd(date, 6)))}</b>${date !== todayIso() ? '<br><button class="linkbtn tiny" data-week="0">חזרה להיום</button>' : '<br><span class="muted small">השבוע הקרוב</span>'}</div>
+        <button class="wk-btn" data-week="7" aria-label="שבוע הבא">הבא ←</button>
+      </div>
+      <div id="ttBody">${skeletonCard()}</div>`;
+    $$('[data-week]', view).forEach((b) => { b.onclick = () => { const n = +b.dataset.week; state.tt.date = n ? isoAdd(state.tt.date, n) : todayIso(); draw(); }; });
+    const k = `${line}|${date}`;
+    try {
+      let d = state.tt.cache.get(k);
+      if (!d) { d = await api('timetable', { params: { line, date } }); state.tt.cache.set(k, d); }
+      if (route().name !== 'times' || route().line !== line || state.tt.date !== date) return;
+      state.tt.current = d;
+      $('#ttBody').innerHTML = ttLineHTML(d);
+    } catch (e) {
+      if ($('#ttBody')) $('#ttBody').innerHTML = `<div class="notice err">${esc(e.message)}</div>`;
+    }
+  };
+  draw();
 }
 
 /* =========================================================
